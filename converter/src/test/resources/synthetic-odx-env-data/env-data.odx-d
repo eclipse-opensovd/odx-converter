@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-FileCopyrightText: 2026 The Contributors to Eclipse OpenSOVD (see CONTRIBUTORS)
+SPDX-License-Identifier: Apache-2.0
+-->
+<ODX MODEL-VERSION="2.2.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <DIAG-LAYER-CONTAINER ID="container">
+    <SHORT-NAME>Container</SHORT-NAME>
+    <BASE-VARIANTS>
+      <BASE-VARIANT ID="ecu">
+        <SHORT-NAME>TestECU</SHORT-NAME>
+        <DIAG-DATA-DICTIONARY-SPEC>
+          <DATA-OBJECT-PROPS>
+            <DATA-OBJECT-PROP ID="bit">
+              <SHORT-NAME>Bit</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>1</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UINT32"/>
+            </DATA-OBJECT-PROP>
+            <DATA-OBJECT-PROP ID="u8">
+              <SHORT-NAME>Byte</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>8</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UINT32"/>
+            </DATA-OBJECT-PROP>
+            <DATA-OBJECT-PROP ID="u16">
+              <SHORT-NAME>Identifier</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
+                <BIT-LENGTH>16</BIT-LENGTH>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_UINT32"/>
+            </DATA-OBJECT-PROP>
+          </DATA-OBJECT-PROPS>
+          <STRUCTURES>
+            <STRUCTURE ID="nested">
+              <SHORT-NAME>Nested</SHORT-NAME>
+              <BYTE-SIZE>3</BYTE-SIZE>
+              <PARAMS>
+                <PARAM xsi:type="PHYS-CONST" SEMANTIC="DATA">
+                  <SHORT-NAME>NestedMarker</SHORT-NAME>
+                  <BYTE-POSITION>0</BYTE-POSITION>
+                  <PHYS-CONSTANT-VALUE>4096</PHYS-CONSTANT-VALUE>
+                  <DOP-REF ID-REF="u16"/>
+                </PARAM>
+                <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                  <SHORT-NAME>NestedValue</SHORT-NAME>
+                  <BYTE-POSITION>2</BYTE-POSITION>
+                  <DOP-REF ID-REF="u8"/>
+                </PARAM>
+              </PARAMS>
+            </STRUCTURE>
+          </STRUCTURES>
+          <ENV-DATAS>
+            <ENV-DATA ID="env">
+              <SHORT-NAME>Environment</SHORT-NAME>
+              <PARAMS>
+                <!-- ENV_DATA_PARAMETERS -->
+              </PARAMS>
+            </ENV-DATA>
+          </ENV-DATAS>
+          <ENV-DATA-DESCS>
+            <ENV-DATA-DESC ID="desc">
+              <SHORT-NAME>EnvironmentDesc</SHORT-NAME>
+              <PARAM-SNREF SHORT-NAME="Discriminator"/>
+              <ENV-DATA-REFS>
+                <ENV-DATA-REF ID-REF="env"/>
+              </ENV-DATA-REFS>
+            </ENV-DATA-DESC>
+          </ENV-DATA-DESCS>
+        </DIAG-DATA-DICTIONARY-SPEC>
+        <DIAG-COMMS>
+          <DIAG-SERVICE ID="service" SEMANTIC="DATA" ADDRESSING="PHYSICAL">
+            <SHORT-NAME>ReadEnvironment</SHORT-NAME>
+            <REQUEST-REF ID-REF="request"/>
+            <POS-RESPONSE-REFS>
+              <POS-RESPONSE-REF ID-REF="response"/>
+            </POS-RESPONSE-REFS>
+          </DIAG-SERVICE>
+        </DIAG-COMMS>
+        <REQUESTS>
+          <REQUEST ID="request">
+            <SHORT-NAME>Request</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="PHYS-CONST" SEMANTIC="DATA">
+                <SHORT-NAME>OutsideMarker</SHORT-NAME>
+                <BYTE-POSITION>2</BYTE-POSITION>
+                <PHYS-CONSTANT-VALUE>4096</PHYS-CONSTANT-VALUE>
+                <DOP-REF ID-REF="u16"/>
+              </PARAM>
+            </PARAMS>
+          </REQUEST>
+        </REQUESTS>
+        <POS-RESPONSES>
+          <POS-RESPONSE ID="response">
+            <SHORT-NAME>Response</SHORT-NAME>
+            <PARAMS>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>Discriminator</SHORT-NAME>
+                <BYTE-POSITION>0</BYTE-POSITION>
+                <DOP-REF ID-REF="u8"/>
+              </PARAM>
+              <PARAM xsi:type="VALUE" SEMANTIC="DATA">
+                <SHORT-NAME>Environment</SHORT-NAME>
+                <BYTE-POSITION>1</BYTE-POSITION>
+                <DOP-REF ID-REF="desc"/>
+              </PARAM>
+            </PARAMS>
+          </POS-RESPONSE>
+        </POS-RESPONSES>
+      </BASE-VARIANT>
+    </BASE-VARIANTS>
+  </DIAG-LAYER-CONTAINER>
+</ODX>

@@ -34,6 +34,7 @@ import dataformat.CompuRationalCoEffs
 import dataformat.CompuScale
 import dataformat.CompuValues
 import dataformat.DOP
+import dataformat.DOPType
 import dataformat.DTC
 import dataformat.DTCDOP
 import dataformat.DefaultCase
@@ -69,6 +70,7 @@ import dataformat.NrcConst
 import dataformat.Param
 import dataformat.ParamLengthInfoType
 import dataformat.ParamSpecificData
+import dataformat.ParamType
 import dataformat.ParentRef
 import dataformat.ParentRefType
 import dataformat.PhysConst
@@ -176,6 +178,7 @@ import schema.odx.PARENTREF
 import schema.odx.PHYSCONST
 import schema.odx.PHYSICALDIMENSION
 import schema.odx.PHYSICALTYPE
+import schema.odx.POSITIONABLEPARAM
 import schema.odx.POSRESPONSE
 import schema.odx.PRECONDITIONSTATEREF
 import schema.odx.PROGCODE
@@ -252,8 +255,13 @@ class DatabaseWriter(
      * The [block] runs with the receiver as `this`, so callers retain
      * natural access to the ODX object's properties.
      */
-    private fun <T : Any> T.cachedWithPath(block: T.() -> Int): Int =
-        cachedObjects.getOrPut(this) {
+    private fun <T : Any> T.cachedWithPath(block: T.() -> Int): Int = cachedWithPath(this, block)
+
+    private fun <T : Any> T.cachedWithPath(
+        cacheKey: Any,
+        block: T.() -> Int,
+    ): Int =
+        cachedObjects.getOrPut(cacheKey) {
             withPathElement(this) {
                 this@cachedWithPath.block()
             }
@@ -719,8 +727,10 @@ class DatabaseWriter(
             Response.endResponse(builder)
         }
 
-    private fun PARAM.offsetParam(): Int =
-        this.cachedWithPath {
+    private fun PARAM.bytePosition(): UInt? = (this as? POSITIONABLEPARAM)?.byteposition?.toUInt()
+
+    private fun PARAM.offsetParam(bytePosition: UInt? = bytePosition()): Int =
+        this.cachedWithPath(this to bytePosition) {
             try {
                 val shortName = this.shortname.offsetString()
                 val semantic = this.semantic?.offsetString()
@@ -1004,7 +1014,7 @@ class DatabaseWriter(
                     Param.addSdgs(builder, it)
                 }
 
-                this.byteposition?.let { Param.addBytePosition(builder, it.toUInt()) }
+                bytePosition?.let { Param.addBytePosition(builder, it) }
                 this.bitposition?.let { Param.addBitPosition(builder, it.toUInt()) }
 
                 Param.addSpecificData(builder, specificData)
@@ -1245,7 +1255,7 @@ class DatabaseWriter(
                 EnvData.createDtcValuesVector(builder, it)
             }
         val params =
-            this.params?.param?.map { it.offsetParam() }?.toIntArray()?.let {
+            this.params?.param?.let { offsetEnvDataParams(it) }?.toIntArray()?.let {
                 EnvData.createParamsVector(builder, it)
             }
 
@@ -1253,6 +1263,78 @@ class DatabaseWriter(
         dtcValues?.let { EnvData.addDtcValues(builder, dtcValues) }
         params?.let { EnvData.addParams(builder, params) }
         return EnvData.endEnvData(builder)
+    }
+
+    private fun ENVDATA.offsetEnvDataParams(params: List<PARAM>): List<Int> {
+        val result = mutableListOf<Int>()
+        var index = 0
+        while (index < params.size) {
+            val marker = params[index] as? PHYSCONST
+            if (marker == null) {
+                result += params[index].offsetParam()
+                index++
+                continue
+            }
+            val end = ((index + 1) until params.size).firstOrNull { params[it] is PHYSCONST } ?: params.size
+            val startPosition = marker.bytePosition()
+            val endPosition = params.getOrNull(end)?.bytePosition()
+            require(startPosition == null || endPosition == null || endPosition > startPosition) {
+                "ENV-DATA $shortname group ${marker.shortname} has a non-increasing byte position boundary"
+            }
+            val children =
+                params.subList(index, end).map { param ->
+                    val position = param.bytePosition()
+                    require(position == null || (startPosition != null && position >= startPosition)) {
+                        "ENV-DATA $shortname group ${marker.shortname} cannot rebase byte position of ${param.shortname}"
+                    }
+                    require(position == null || endPosition == null || position < endPosition) {
+                        "ENV-DATA $shortname group ${marker.shortname} has ${param.shortname} at or beyond the next group's byte position"
+                    }
+                    param.offsetParam(position?.let { it - requireNotNull(startPosition) })
+                }
+            val size = startPosition?.let { start -> endPosition?.minus(start) }
+            result += offsetEnvDataGroup(marker, children, startPosition, size)
+            index = end
+        }
+        return result
+    }
+
+    private fun ENVDATA.offsetEnvDataGroup(
+        marker: PHYSCONST,
+        children: List<Int>,
+        position: UInt?,
+        byteSize: UInt?,
+    ): Int {
+        val params = Structure.createParamsVector(builder, children.toIntArray())
+        Structure.startStructure(builder)
+        Structure.addParams(builder, params)
+        byteSize?.let { Structure.addByteSize(builder, it) }
+        val structure = Structure.endStructure(builder)
+
+        val dopName = "${shortname}_${marker.shortname}_Group".offsetString()
+        DOP.startDOP(builder)
+        DOP.addDopType(builder, DOPType.STRUCTURE)
+        DOP.addShortName(builder, dopName)
+        DOP.addSpecificDataType(builder, SpecificDOPData.Structure)
+        DOP.addSpecificData(builder, structure)
+        val dop = DOP.endDOP(builder)
+
+        Value.startValue(builder)
+        Value.addDop(builder, dop)
+        val value = Value.endValue(builder)
+
+        val name = marker.shortname.offsetString()
+        val semantic = marker.semantic?.offsetString()
+        val sdgs = marker.sdgs?.offsetSDGS()
+        Param.startParam(builder)
+        Param.addParamType(builder, ParamType.VALUE)
+        Param.addShortName(builder, name)
+        position?.let { Param.addBytePosition(builder, it) }
+        semantic?.let { Param.addSemantic(builder, it) }
+        sdgs?.let { Param.addSdgs(builder, it) }
+        Param.addSpecificDataType(builder, ParamSpecificData.Value)
+        Param.addSpecificData(builder, value)
+        return Param.endParam(builder)
     }
 
     private fun ENVDATADESC.toEnvDataDesc(): Int {
