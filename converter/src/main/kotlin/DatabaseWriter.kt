@@ -211,6 +211,7 @@ import schema.odx.UNIT
 import schema.odx.UNITGROUP
 import schema.odx.UNITSPEC
 import schema.odx.VALUE
+import java.util.IdentityHashMap
 import java.util.logging.Logger
 import kotlin.collections.toIntArray
 import kotlin.collections.toUIntArray
@@ -371,6 +372,24 @@ class DatabaseWriter(
                 ),
             ),
         )
+
+    // A reference can be serialized before the group containing its key. Index by
+    // object identity so equal-looking keys in different source files stay separate.
+    private val envDataKeyPositions by lazy {
+        val positions = IdentityHashMap<PARAM, UInt>()
+        for (collection in odx.collections.values) {
+            for (env in collection.envDatas.values) {
+                var origin: UInt? = null
+                for (param in env.params?.param.orEmpty()) {
+                    if (param is PHYSCONST) origin = param.bytePosition()
+                    if (param !is LENGTHKEY && param !is TABLEKEY) continue
+                    val position = param.bytePosition() ?: continue
+                    if (origin != null && position >= origin) positions[param] = position - origin
+                }
+            }
+        }
+        positions
+    }
 
     private val dtcs: Map<schema.odx.DTC, Int>
     private val baseVariantMap: Map<BASEVARIANT, Int>
@@ -729,6 +748,18 @@ class DatabaseWriter(
 
     private fun PARAM.bytePosition(): UInt? = (this as? POSITIONABLEPARAM)?.byteposition?.toUInt()
 
+    private fun PARAM.resolveParamDop(
+        ref: ODXLINK?,
+        snref: SNREF?,
+    ): DOPBASE? =
+        snref?.shortname?.let {
+            val collection = collectionOf(this)
+            collection.resolveDopByShortName(it)
+                ?: snrefFailure("DATA-OBJECT-PROP", it, this, collection.dataObjectPropsByShortName.keys)
+        } ?: ref?.let { odx.resolveCombinedDop(it) ?: odxlinkFailure("DOP", it) }
+
+    private fun PARAM.offsetReferencedKey(): Int = offsetParam(envDataKeyPositions[this] ?: bytePosition())
+
     private fun PARAM.offsetParam(bytePosition: UInt? = bytePosition()): Int =
         this.cachedWithPath(this to bytePosition) {
             try {
@@ -739,23 +770,7 @@ class DatabaseWriter(
                 val specificData =
                     when (this) {
                         is VALUE -> {
-                            val dop =
-                                this.dopsnref?.shortname?.let {
-                                    val dop =
-                                        collectionOf(this).resolveDopByShortName(it)
-                                            ?: snrefFailure(
-                                                "DATA-OBJECT-PROP",
-                                                it,
-                                                this,
-                                                collectionOf(this).dataObjectPropsByShortName.keys,
-                                            )
-                                    dop.offsetDOP()
-                                } ?: this.dopref?.let {
-                                    val dop =
-                                        odx.resolveCombinedDop(it)
-                                            ?: odxlinkFailure("DOP", it)
-                                    dop.offsetDOP()
-                                }
+                            val dop = resolveParamDop(dopref, dopsnref)?.offsetDOP()
                             val physicalDefaultValue = this.physicaldefaultvalue?.offsetString()
 
                             Value.startValue(builder)
@@ -780,23 +795,7 @@ class DatabaseWriter(
                         }
 
                         is LENGTHKEY -> {
-                            val dop =
-                                this.dopsnref?.shortname?.let {
-                                    val dop =
-                                        collectionOf(this).resolveDopByShortName(it)
-                                            ?: snrefFailure(
-                                                "DATA-OBJECT-PROP",
-                                                it,
-                                                this,
-                                                collectionOf(this).dataObjectPropsByShortName.keys,
-                                            )
-                                    dop.offsetDOP()
-                                } ?: this.dopref?.let {
-                                    val dop =
-                                        odx.resolveCombinedDop(it)
-                                            ?: odxlinkFailure("DOP", it)
-                                    dop.offsetDOP()
-                                }
+                            val dop = resolveParamDop(dopref, dopsnref)?.offsetDOP()
 
                             LengthKeyRef.startLengthKeyRef(builder)
                             dop?.let { LengthKeyRef.addDop(builder, it) }
@@ -825,23 +824,7 @@ class DatabaseWriter(
 
                         is PHYSCONST -> {
                             val physConstValue = this.physconstantvalue?.offsetString()
-                            val dop =
-                                this.dopsnref?.shortname?.let {
-                                    val dop =
-                                        collectionOf(this).resolveDopByShortName(it)
-                                            ?: snrefFailure(
-                                                "DATA-OBJECT-PROP",
-                                                it,
-                                                this,
-                                                collectionOf(this).dataObjectPropsByShortName.keys,
-                                            )
-                                    dop.offsetDOP()
-                                } ?: this.dopref?.let {
-                                    val dop =
-                                        odx.resolveCombinedDop(it)
-                                            ?: odxlinkFailure("DOP", it)
-                                    dop.offsetDOP()
-                                }
+                            val dop = resolveParamDop(dopref, dopsnref)?.offsetDOP()
 
                             PhysConst.startPhysConst(builder)
                             physConstValue?.let { PhysConst.addPhysConstantValue(builder, it) }
@@ -857,23 +840,7 @@ class DatabaseWriter(
 
                         is SYSTEM -> {
                             val sysParam = this.sysparam.offsetString()
-                            val dop =
-                                this.dopsnref?.shortname?.let {
-                                    val dop =
-                                        collectionOf(this).resolveDopByShortName(it)
-                                            ?: snrefFailure(
-                                                "DATA-OBJECT-PROP",
-                                                it,
-                                                this,
-                                                collectionOf(this).dataObjectPropsByShortName.keys,
-                                            )
-                                    dop.offsetDOP()
-                                } ?: this.dopref?.let {
-                                    val dop =
-                                        odx.resolveCombinedDop(it)
-                                            ?: odxlinkFailure("DOP", it)
-                                    dop.offsetDOP()
-                                }
+                            val dop = resolveParamDop(dopref, dopsnref)?.offsetDOP()
 
                             dataformat.System.startSystem(builder)
 
@@ -967,7 +934,7 @@ class DatabaseWriter(
                                     collectionOf(this)
                                         .tableKeys.values
                                         .firstOrNull { it.shortname == shortName }
-                                        ?.offsetParam()
+                                        ?.offsetReferencedKey()
                                         ?: snrefFailure(
                                             "TABLE-KEY",
                                             shortName,
@@ -975,7 +942,7 @@ class DatabaseWriter(
                                             collectionOf(this).tableKeys.values.map { it.shortname },
                                         )
                                 } ?: (
-                                    odx.resolveTableKey(this.tablekeyref)?.offsetParam()
+                                    odx.resolveTableKey(this.tablekeyref)?.offsetReferencedKey()
                                         ?: odxlinkFailure("TABLE-KEY", this.tablekeyref)
                                 )
 
@@ -1068,7 +1035,7 @@ class DatabaseWriter(
 
     private fun PARAMLENGTHINFOTYPE.toParamLengthInfoType(): Int {
         val lengthKey =
-            odx.resolveLengthKey(this.lengthkeyref)?.offsetParam()
+            odx.resolveLengthKey(this.lengthkeyref)?.offsetReferencedKey()
                 ?: odxlinkFailure("LENGTH-KEY", this.lengthkeyref)
 
         ParamLengthInfoType.startParamLengthInfoType(builder)
@@ -1265,6 +1232,45 @@ class DatabaseWriter(
         return EnvData.endEnvData(builder)
     }
 
+    /** Bytes occupied on the wire, or null when the size depends on the payload. */
+    private fun PARAM.fixedByteSize(): ULong? {
+        val bitOffset = (this as? POSITIONABLEPARAM)?.bitposition ?: 0L
+
+        fun bytes(bits: Long): ULong = ((bits + bitOffset + 7) / 8).toULong()
+
+        fun codedSize(type: DIAGCODEDTYPE?): ULong? = (type as? STANDARDLENGTHTYPE)?.let { bytes(it.bitlength) }
+
+        val dop =
+            when (this) {
+                is VALUE -> resolveParamDop(dopref, dopsnref)
+                is PHYSCONST -> resolveParamDop(dopref, dopsnref)
+                is LENGTHKEY -> resolveParamDop(dopref, dopsnref)
+                is SYSTEM -> resolveParamDop(dopref, dopsnref)
+                is TABLEKEY -> {
+                    val entry = rest.firstOrNull() ?: return null
+                    val table =
+                        when (entry.name.localPart) {
+                            "TABLE-REF" -> odx.resolveTable(entry.value as ODXLINK)
+                            "TABLE-SNREF" -> collectionOf(this).resolveTableByShortName((entry.value as SNREF).shortname)
+                            else -> null
+                        }
+                    table?.keydopref?.let { odx.resolveCombinedDop(it) }
+                }
+                is CODEDCONST -> return codedSize(diagcodedtype)
+                is NRCCONST -> return codedSize(diagcodedtype)
+                is RESERVED -> return bytes(bitlength)
+                is MATCHINGREQUESTPARAM -> return bytelength.toULong()
+                else -> return null
+            }
+        return when (dop) {
+            is DATAOBJECTPROP -> codedSize(dop.diagcodedtype)
+            is schema.odx.DTCDOP -> codedSize(dop.diagcodedtype)
+            is STRUCTURE -> dop.bytesize?.toULong()
+            is STATICFIELD -> dop.fixednumberofitems.toULong() * dop.itembytesize.toULong()
+            else -> null
+        }
+    }
+
     private fun ENVDATA.offsetEnvDataParams(params: List<PARAM>): List<Int> {
         val result = mutableListOf<Int>()
         var index = 0
@@ -1281,6 +1287,8 @@ class DatabaseWriter(
             require(startPosition == null || endPosition == null || endPosition > startPosition) {
                 "ENV-DATA $shortname group ${marker.shortname} has a non-increasing byte position boundary"
             }
+            // Track implicit starts only for validation. Never write an inferred position to the MDD.
+            var nextByte = startPosition?.toULong()
             val children =
                 params.subList(index, end).map { param ->
                     val position = param.bytePosition()
@@ -1289,6 +1297,18 @@ class DatabaseWriter(
                     }
                     require(position == null || endPosition == null || position < endPosition) {
                         "ENV-DATA $shortname group ${marker.shortname} has ${param.shortname} at or beyond the next group's byte position"
+                    }
+                    if (endPosition != null) {
+                        val start = position?.toULong() ?: nextByte
+                        val width = param.fixedByteSize()
+                        if (start != null && width != null) {
+                            require(start + width <= endPosition.toULong()) {
+                                "ENV-DATA $shortname group ${marker.shortname} has ${param.shortname} extending into the next group"
+                            }
+                            nextByte = maxOf(nextByte ?: start, start + width)
+                        } else {
+                            nextByte = null
+                        }
                     }
                     param.offsetParam(position?.let { it - requireNotNull(startPosition) })
                 }

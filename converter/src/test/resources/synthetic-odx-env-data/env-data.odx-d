@@ -10,6 +10,15 @@ SPDX-License-Identifier: Apache-2.0
       <BASE-VARIANT ID="ecu">
         <SHORT-NAME>TestECU</SHORT-NAME>
         <DIAG-DATA-DICTIONARY-SPEC>
+          <ENV-DATA-DESCS>
+            <ENV-DATA-DESC ID="desc">
+              <SHORT-NAME>EnvironmentDesc</SHORT-NAME>
+              <PARAM-SNREF SHORT-NAME="Discriminator"/>
+              <ENV-DATA-REFS>
+                <ENV-DATA-REF ID-REF="env"/>
+              </ENV-DATA-REFS>
+            </ENV-DATA-DESC>
+          </ENV-DATA-DESCS>
           <DATA-OBJECT-PROPS>
             <DATA-OBJECT-PROP ID="bit">
               <SHORT-NAME>Bit</SHORT-NAME>
@@ -20,7 +29,7 @@ SPDX-License-Identifier: Apache-2.0
               <PHYSICAL-TYPE BASE-DATA-TYPE="A_UINT32"/>
             </DATA-OBJECT-PROP>
             <DATA-OBJECT-PROP ID="u8">
-              <SHORT-NAME>Byte</SHORT-NAME>
+              <SHORT-NAME>UInt8</SHORT-NAME>
               <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
               <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
                 <BIT-LENGTH>8</BIT-LENGTH>
@@ -28,12 +37,20 @@ SPDX-License-Identifier: Apache-2.0
               <PHYSICAL-TYPE BASE-DATA-TYPE="A_UINT32"/>
             </DATA-OBJECT-PROP>
             <DATA-OBJECT-PROP ID="u16">
-              <SHORT-NAME>Identifier</SHORT-NAME>
+              <SHORT-NAME>UInt16</SHORT-NAME>
               <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
               <DIAG-CODED-TYPE xsi:type="STANDARD-LENGTH-TYPE" BASE-DATA-TYPE="A_UINT32">
                 <BIT-LENGTH>16</BIT-LENGTH>
               </DIAG-CODED-TYPE>
               <PHYSICAL-TYPE BASE-DATA-TYPE="A_UINT32"/>
+            </DATA-OBJECT-PROP>
+            <DATA-OBJECT-PROP ID="variable">
+              <SHORT-NAME>VariableData</SHORT-NAME>
+              <COMPU-METHOD><CATEGORY>IDENTICAL</CATEGORY></COMPU-METHOD>
+              <DIAG-CODED-TYPE xsi:type="PARAM-LENGTH-INFO-TYPE" BASE-DATA-TYPE="A_BYTEFIELD">
+                <LENGTH-KEY-REF ID-REF="key"/>
+              </DIAG-CODED-TYPE>
+              <PHYSICAL-TYPE BASE-DATA-TYPE="A_BYTEFIELD"/>
             </DATA-OBJECT-PROP>
           </DATA-OBJECT-PROPS>
           <STRUCTURES>
@@ -61,17 +78,22 @@ SPDX-License-Identifier: Apache-2.0
               <PARAMS>
                 <!-- ENV_DATA_PARAMETERS -->
               </PARAMS>
+              <DTC-VALUES>
+                <DTC-VALUE>42</DTC-VALUE>
+              </DTC-VALUES>
             </ENV-DATA>
           </ENV-DATAS>
-          <ENV-DATA-DESCS>
-            <ENV-DATA-DESC ID="desc">
-              <SHORT-NAME>EnvironmentDesc</SHORT-NAME>
-              <PARAM-SNREF SHORT-NAME="Discriminator"/>
-              <ENV-DATA-REFS>
-                <ENV-DATA-REF ID-REF="env"/>
-              </ENV-DATA-REFS>
-            </ENV-DATA-DESC>
-          </ENV-DATA-DESCS>
+          <TABLES>
+            <TABLE ID="table">
+              <SHORT-NAME>Selection</SHORT-NAME>
+              <KEY-DOP-REF ID-REF="u8"/>
+              <TABLE-ROW ID="row">
+                <SHORT-NAME>Selected</SHORT-NAME>
+                <KEY>1</KEY>
+                <DATA-OBJECT-PROP-REF ID-REF="u8"/>
+              </TABLE-ROW>
+            </TABLE>
+          </TABLES>
         </DIAG-DATA-DICTIONARY-SPEC>
         <DIAG-COMMS>
           <DIAG-SERVICE ID="service" SEMANTIC="DATA" ADDRESSING="PHYSICAL">
