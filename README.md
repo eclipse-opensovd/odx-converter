@@ -25,6 +25,26 @@ Compression sizes vary, but here are some typical values:
 
 ### Usage 📜
 
+#### ENV-DATA grouping
+
+Inside an `ENV-DATA` parameter list, every `PHYS-CONST` starts a named MDD
+structure. The structure contains that constant and all following parameters up
+to the next `PHYS-CONST` or the end of `ENV-DATA`. Its name comes from the
+constant's short name; member names, values, order, and bit positions are retained.
+
+The group keeps the constant's original byte position. Explicit member positions
+and references to length and table keys use offsets relative to the group.
+Unspecified positions remain unspecified. When consecutive markers have explicit
+positions, the first group's byte size includes any padding up to the next marker.
+The converter rejects a field that extends into the next group when its start
+and width are known. It also rejects explicit member positions if the marker's
+position is missing or comes after the member.
+
+Leading parameters and `ENV-DATA` without constants remain flat. Constants in
+requests, responses, and existing nested structures are not grouped. Consumers
+must support the resulting nested MDD structures; this changes the diagnostic
+data hierarchy without changing the bytes represented by the description.
+
 
 #### After building from source
 

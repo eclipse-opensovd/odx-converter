@@ -34,6 +34,7 @@ import dataformat.CompuRationalCoEffs
 import dataformat.CompuScale
 import dataformat.CompuValues
 import dataformat.DOP
+import dataformat.DOPType
 import dataformat.DTC
 import dataformat.DTCDOP
 import dataformat.DefaultCase
@@ -69,6 +70,7 @@ import dataformat.NrcConst
 import dataformat.Param
 import dataformat.ParamLengthInfoType
 import dataformat.ParamSpecificData
+import dataformat.ParamType
 import dataformat.ParentRef
 import dataformat.ParentRefType
 import dataformat.PhysConst
@@ -176,6 +178,7 @@ import schema.odx.PARENTREF
 import schema.odx.PHYSCONST
 import schema.odx.PHYSICALDIMENSION
 import schema.odx.PHYSICALTYPE
+import schema.odx.POSITIONABLEPARAM
 import schema.odx.POSRESPONSE
 import schema.odx.PRECONDITIONSTATEREF
 import schema.odx.PROGCODE
@@ -208,6 +211,7 @@ import schema.odx.UNIT
 import schema.odx.UNITGROUP
 import schema.odx.UNITSPEC
 import schema.odx.VALUE
+import java.util.IdentityHashMap
 import java.util.logging.Logger
 import kotlin.collections.toIntArray
 import kotlin.collections.toUIntArray
@@ -218,7 +222,11 @@ class DatabaseWriter(
     private val odx: ODXCollectionGroup,
     private val options: ConverterOptions,
 ) {
-    private val builder = FlatBufferBuilder()
+    private val builder =
+        FlatBufferBuilder().apply {
+            // Explicit zero offsets must remain distinct from unspecified positions.
+            forceDefaults(true)
+        }
 
     private val cachedObjects: MutableMap<Any, Int> = mutableMapOf()
 
@@ -248,8 +256,13 @@ class DatabaseWriter(
      * The [block] runs with the receiver as `this`, so callers retain
      * natural access to the ODX object's properties.
      */
-    private fun <T : Any> T.cachedWithPath(block: T.() -> Int): Int =
-        cachedObjects.getOrPut(this) {
+    private fun <T : Any> T.cachedWithPath(block: T.() -> Int): Int = cachedWithPath(this, block)
+
+    private fun <T : Any> T.cachedWithPath(
+        cacheKey: Any,
+        block: T.() -> Int,
+    ): Int =
+        cachedObjects.getOrPut(cacheKey) {
             withPathElement(this) {
                 this@cachedWithPath.block()
             }
@@ -359,6 +372,24 @@ class DatabaseWriter(
                 ),
             ),
         )
+
+    // A reference can be serialized before the group containing its key. Index by
+    // object identity so equal-looking keys in different source files stay separate.
+    private val envDataKeyPositions by lazy {
+        val positions = IdentityHashMap<PARAM, UInt>()
+        for (collection in odx.collections.values) {
+            for (env in collection.envDatas.values) {
+                var origin: UInt? = null
+                for (param in env.params?.param.orEmpty()) {
+                    if (param is PHYSCONST) origin = param.bytePosition()
+                    if (param !is LENGTHKEY && param !is TABLEKEY) continue
+                    val position = param.bytePosition() ?: continue
+                    if (origin != null && position >= origin) positions[param] = position - origin
+                }
+            }
+        }
+        positions
+    }
 
     private val dtcs: Map<schema.odx.DTC, Int>
     private val baseVariantMap: Map<BASEVARIANT, Int>
@@ -715,8 +746,22 @@ class DatabaseWriter(
             Response.endResponse(builder)
         }
 
-    private fun PARAM.offsetParam(): Int =
-        this.cachedWithPath {
+    private fun PARAM.bytePosition(): UInt? = (this as? POSITIONABLEPARAM)?.byteposition?.toUInt()
+
+    private fun PARAM.resolveParamDop(
+        ref: ODXLINK?,
+        snref: SNREF?,
+    ): DOPBASE? =
+        snref?.shortname?.let {
+            val collection = collectionOf(this)
+            collection.resolveDopByShortName(it)
+                ?: snrefFailure("DATA-OBJECT-PROP", it, this, collection.dataObjectPropsByShortName.keys)
+        } ?: ref?.let { odx.resolveCombinedDop(it) ?: odxlinkFailure("DOP", it) }
+
+    private fun PARAM.offsetReferencedKey(): Int = offsetParam(envDataKeyPositions[this] ?: bytePosition())
+
+    private fun PARAM.offsetParam(bytePosition: UInt? = bytePosition()): Int =
+        this.cachedWithPath(this to bytePosition) {
             try {
                 val shortName = this.shortname.offsetString()
                 val semantic = this.semantic?.offsetString()
@@ -725,23 +770,7 @@ class DatabaseWriter(
                 val specificData =
                     when (this) {
                         is VALUE -> {
-                            val dop =
-                                this.dopsnref?.shortname?.let {
-                                    val dop =
-                                        collectionOf(this).resolveDopByShortName(it)
-                                            ?: snrefFailure(
-                                                "DATA-OBJECT-PROP",
-                                                it,
-                                                this,
-                                                collectionOf(this).dataObjectPropsByShortName.keys,
-                                            )
-                                    dop.offsetDOP()
-                                } ?: this.dopref?.let {
-                                    val dop =
-                                        odx.resolveCombinedDop(it)
-                                            ?: odxlinkFailure("DOP", it)
-                                    dop.offsetDOP()
-                                }
+                            val dop = resolveParamDop(dopref, dopsnref)?.offsetDOP()
                             val physicalDefaultValue = this.physicaldefaultvalue?.offsetString()
 
                             Value.startValue(builder)
@@ -766,23 +795,7 @@ class DatabaseWriter(
                         }
 
                         is LENGTHKEY -> {
-                            val dop =
-                                this.dopsnref?.shortname?.let {
-                                    val dop =
-                                        collectionOf(this).resolveDopByShortName(it)
-                                            ?: snrefFailure(
-                                                "DATA-OBJECT-PROP",
-                                                it,
-                                                this,
-                                                collectionOf(this).dataObjectPropsByShortName.keys,
-                                            )
-                                    dop.offsetDOP()
-                                } ?: this.dopref?.let {
-                                    val dop =
-                                        odx.resolveCombinedDop(it)
-                                            ?: odxlinkFailure("DOP", it)
-                                    dop.offsetDOP()
-                                }
+                            val dop = resolveParamDop(dopref, dopsnref)?.offsetDOP()
 
                             LengthKeyRef.startLengthKeyRef(builder)
                             dop?.let { LengthKeyRef.addDop(builder, it) }
@@ -811,23 +824,7 @@ class DatabaseWriter(
 
                         is PHYSCONST -> {
                             val physConstValue = this.physconstantvalue?.offsetString()
-                            val dop =
-                                this.dopsnref?.shortname?.let {
-                                    val dop =
-                                        collectionOf(this).resolveDopByShortName(it)
-                                            ?: snrefFailure(
-                                                "DATA-OBJECT-PROP",
-                                                it,
-                                                this,
-                                                collectionOf(this).dataObjectPropsByShortName.keys,
-                                            )
-                                    dop.offsetDOP()
-                                } ?: this.dopref?.let {
-                                    val dop =
-                                        odx.resolveCombinedDop(it)
-                                            ?: odxlinkFailure("DOP", it)
-                                    dop.offsetDOP()
-                                }
+                            val dop = resolveParamDop(dopref, dopsnref)?.offsetDOP()
 
                             PhysConst.startPhysConst(builder)
                             physConstValue?.let { PhysConst.addPhysConstantValue(builder, it) }
@@ -843,23 +840,7 @@ class DatabaseWriter(
 
                         is SYSTEM -> {
                             val sysParam = this.sysparam.offsetString()
-                            val dop =
-                                this.dopsnref?.shortname?.let {
-                                    val dop =
-                                        collectionOf(this).resolveDopByShortName(it)
-                                            ?: snrefFailure(
-                                                "DATA-OBJECT-PROP",
-                                                it,
-                                                this,
-                                                collectionOf(this).dataObjectPropsByShortName.keys,
-                                            )
-                                    dop.offsetDOP()
-                                } ?: this.dopref?.let {
-                                    val dop =
-                                        odx.resolveCombinedDop(it)
-                                            ?: odxlinkFailure("DOP", it)
-                                    dop.offsetDOP()
-                                }
+                            val dop = resolveParamDop(dopref, dopsnref)?.offsetDOP()
 
                             dataformat.System.startSystem(builder)
 
@@ -953,7 +934,7 @@ class DatabaseWriter(
                                     collectionOf(this)
                                         .tableKeys.values
                                         .firstOrNull { it.shortname == shortName }
-                                        ?.offsetParam()
+                                        ?.offsetReferencedKey()
                                         ?: snrefFailure(
                                             "TABLE-KEY",
                                             shortName,
@@ -961,7 +942,7 @@ class DatabaseWriter(
                                             collectionOf(this).tableKeys.values.map { it.shortname },
                                         )
                                 } ?: (
-                                    odx.resolveTableKey(this.tablekeyref)?.offsetParam()
+                                    odx.resolveTableKey(this.tablekeyref)?.offsetReferencedKey()
                                         ?: odxlinkFailure("TABLE-KEY", this.tablekeyref)
                                 )
 
@@ -1000,7 +981,7 @@ class DatabaseWriter(
                     Param.addSdgs(builder, it)
                 }
 
-                this.byteposition?.let { Param.addBytePosition(builder, it.toUInt()) }
+                bytePosition?.let { Param.addBytePosition(builder, it) }
                 this.bitposition?.let { Param.addBitPosition(builder, it.toUInt()) }
 
                 Param.addSpecificData(builder, specificData)
@@ -1054,7 +1035,7 @@ class DatabaseWriter(
 
     private fun PARAMLENGTHINFOTYPE.toParamLengthInfoType(): Int {
         val lengthKey =
-            odx.resolveLengthKey(this.lengthkeyref)?.offsetParam()
+            odx.resolveLengthKey(this.lengthkeyref)?.offsetReferencedKey()
                 ?: odxlinkFailure("LENGTH-KEY", this.lengthkeyref)
 
         ParamLengthInfoType.startParamLengthInfoType(builder)
@@ -1241,7 +1222,7 @@ class DatabaseWriter(
                 EnvData.createDtcValuesVector(builder, it)
             }
         val params =
-            this.params?.param?.map { it.offsetParam() }?.toIntArray()?.let {
+            this.params?.param?.let { offsetEnvDataParams(it) }?.toIntArray()?.let {
                 EnvData.createParamsVector(builder, it)
             }
 
@@ -1249,6 +1230,131 @@ class DatabaseWriter(
         dtcValues?.let { EnvData.addDtcValues(builder, dtcValues) }
         params?.let { EnvData.addParams(builder, params) }
         return EnvData.endEnvData(builder)
+    }
+
+    /** Bytes occupied on the wire, or null when the size depends on the payload. */
+    private fun PARAM.fixedByteSize(): ULong? {
+        val bitOffset = (this as? POSITIONABLEPARAM)?.bitposition ?: 0L
+
+        fun bytes(bits: Long): ULong = ((bits + bitOffset + 7) / 8).toULong()
+
+        fun codedSize(type: DIAGCODEDTYPE?): ULong? = (type as? STANDARDLENGTHTYPE)?.let { bytes(it.bitlength) }
+
+        val dop =
+            when (this) {
+                is VALUE -> resolveParamDop(dopref, dopsnref)
+                is PHYSCONST -> resolveParamDop(dopref, dopsnref)
+                is LENGTHKEY -> resolveParamDop(dopref, dopsnref)
+                is SYSTEM -> resolveParamDop(dopref, dopsnref)
+                is TABLEKEY -> {
+                    val entry = rest.firstOrNull() ?: return null
+                    val table =
+                        when (entry.name.localPart) {
+                            "TABLE-REF" -> odx.resolveTable(entry.value as ODXLINK)
+                            "TABLE-SNREF" -> collectionOf(this).resolveTableByShortName((entry.value as SNREF).shortname)
+                            else -> null
+                        }
+                    table?.keydopref?.let { odx.resolveCombinedDop(it) }
+                }
+                is CODEDCONST -> return codedSize(diagcodedtype)
+                is NRCCONST -> return codedSize(diagcodedtype)
+                is RESERVED -> return bytes(bitlength)
+                is MATCHINGREQUESTPARAM -> return bytelength.toULong()
+                else -> return null
+            }
+        return when (dop) {
+            is DATAOBJECTPROP -> codedSize(dop.diagcodedtype)
+            is schema.odx.DTCDOP -> codedSize(dop.diagcodedtype)
+            is STRUCTURE -> dop.bytesize?.toULong()
+            is STATICFIELD -> dop.fixednumberofitems.toULong() * dop.itembytesize.toULong()
+            else -> null
+        }
+    }
+
+    private fun ENVDATA.offsetEnvDataParams(params: List<PARAM>): List<Int> {
+        val result = mutableListOf<Int>()
+        var index = 0
+        while (index < params.size) {
+            val marker = params[index] as? PHYSCONST
+            if (marker == null) {
+                result += params[index].offsetParam()
+                index++
+                continue
+            }
+            val end = ((index + 1) until params.size).firstOrNull { params[it] is PHYSCONST } ?: params.size
+            val startPosition = marker.bytePosition()
+            val endPosition = params.getOrNull(end)?.bytePosition()
+            require(startPosition == null || endPosition == null || endPosition > startPosition) {
+                "ENV-DATA $shortname group ${marker.shortname} has a non-increasing byte position boundary"
+            }
+            // Track implicit starts only for validation. Never write an inferred position to the MDD.
+            var nextByte = startPosition?.toULong()
+            val children =
+                params.subList(index, end).map { param ->
+                    val position = param.bytePosition()
+                    require(position == null || (startPosition != null && position >= startPosition)) {
+                        "ENV-DATA $shortname group ${marker.shortname} cannot rebase byte position of ${param.shortname}"
+                    }
+                    require(position == null || endPosition == null || position < endPosition) {
+                        "ENV-DATA $shortname group ${marker.shortname} has ${param.shortname} at or beyond the next group's byte position"
+                    }
+                    if (endPosition != null) {
+                        val start = position?.toULong() ?: nextByte
+                        val width = param.fixedByteSize()
+                        if (start != null && width != null) {
+                            require(start + width <= endPosition.toULong()) {
+                                "ENV-DATA $shortname group ${marker.shortname} has ${param.shortname} extending into the next group"
+                            }
+                            nextByte = maxOf(nextByte ?: start, start + width)
+                        } else {
+                            nextByte = null
+                        }
+                    }
+                    param.offsetParam(position?.let { it - requireNotNull(startPosition) })
+                }
+            val size = startPosition?.let { start -> endPosition?.minus(start) }
+            result += offsetEnvDataGroup(marker, children, startPosition, size)
+            index = end
+        }
+        return result
+    }
+
+    private fun ENVDATA.offsetEnvDataGroup(
+        marker: PHYSCONST,
+        children: List<Int>,
+        position: UInt?,
+        byteSize: UInt?,
+    ): Int {
+        val params = Structure.createParamsVector(builder, children.toIntArray())
+        Structure.startStructure(builder)
+        Structure.addParams(builder, params)
+        byteSize?.let { Structure.addByteSize(builder, it) }
+        val structure = Structure.endStructure(builder)
+
+        val dopName = "${shortname}_${marker.shortname}_Group".offsetString()
+        DOP.startDOP(builder)
+        DOP.addDopType(builder, DOPType.STRUCTURE)
+        DOP.addShortName(builder, dopName)
+        DOP.addSpecificDataType(builder, SpecificDOPData.Structure)
+        DOP.addSpecificData(builder, structure)
+        val dop = DOP.endDOP(builder)
+
+        Value.startValue(builder)
+        Value.addDop(builder, dop)
+        val value = Value.endValue(builder)
+
+        val name = marker.shortname.offsetString()
+        val semantic = marker.semantic?.offsetString()
+        val sdgs = marker.sdgs?.offsetSDGS()
+        Param.startParam(builder)
+        Param.addParamType(builder, ParamType.VALUE)
+        Param.addShortName(builder, name)
+        position?.let { Param.addBytePosition(builder, it) }
+        semantic?.let { Param.addSemantic(builder, it) }
+        sdgs?.let { Param.addSdgs(builder, it) }
+        Param.addSpecificDataType(builder, ParamSpecificData.Value)
+        Param.addSpecificData(builder, value)
+        return Param.endParam(builder)
     }
 
     private fun ENVDATADESC.toEnvDataDesc(): Int {
